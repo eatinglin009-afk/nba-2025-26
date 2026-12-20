@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}{{ game.away }} @ {{ game.home }} · {{ game.game_date }}{% endblock %}
+{% block content %}
+{% set away_win = game.final_score_away > game.final_score_home %}
+<div class="card">
+  <p class="muted small" style="margin:0 0 12px; text-align:center">
+    {{ game.game_date|date_zh }} · {{ game.season }} 例行賽{% if game.game_label %} · {{ game.game_label }}{% endif %}
+  </p>
+  <div class="scoreboard">
+    <div>
+      <div class="team-name"><a href="{{ url_for('team_detail', team_id=game.away_team_id) }}">{{ game.away_name }}</a></div>
+      <div class="muted small">客隊</div>
+    </div>
+    <div>
+      <span class="score {{ '' if away_win else 'lose' }}">{{ game.final_score_away }}</span>
+      <span class="mid">　—　</span>
+      <span class="score {{ 'lose' if away_win else '' }}">{{ game.final_score_home }}</span>
+    </div>
+    <div>
+      <div class="team-name"><a href="{{ url_for('team_detail', team_id=game.home_team_id) }}">{{ game.home_name }}</a></div>
+      <div class="muted small">主隊</div>
+    </div>
+  </div>
+
+  {% if sides[0].totals and sides[1].totals %}
+  <table style="max-width:520px; margin:20px auto 0">
+    <thead><tr><th class="l">球隊</th><th>第一節</th><th>第二節</th><th>第三節</th><th>第四節</th>{% if has_ot %}<th>延長</th>{% endif %}<th>總分</th></tr></thead>
+    <tbody>
+      {% for s in sides %}
+      <tr>
+        <td class="l name">{{ s.abbr }}</td>
+        {% for q in s.totals.quarters %}<td>{{ q if q is not none else '—' }}</td>{% endfor %}
+        {% if has_ot %}<td>{{ s.totals.ot }}</td>{% endif %}
+        <td class="name">{{ s.totals.pts }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+
+{% for s in sides %}
+<div class="card flush">
+  <h2>{{ s.name }} <span class="muted small">{{ s.label }}</span></h2>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th class="l">球員</th><th>時間</th><th>得分</th><th>籃板</th><th>助攻</th><th>抄截</th><th>阻攻</th><th>失誤</th><th>犯規</th>
+          <th>投籃</th><th>三分</th><th>罰球</th><th>+/−</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in s.players %}
+        <tr>
+          <td class="l"><a class="name" href="{{ url_for('player_detail', player_id=p.player_id) }}">{{ full_name(p) }}</a>{% if p.position %}<span class="pos">{{ p.position }}</span>{% endif %}</td>
+          <td>{{ p.minutes|num(0) }}</td><td>{{ p.pts }}</td><td>{{ p.reb }}</td><td>{{ p.ast }}</td><td>{{ p.stl }}</td><td>{{ p.blk }}</td><td>{{ p.tov }}</td><td>{{ p.pf }}</td>
+          <td>{{ p.fgm }}-{{ p.fga }}</td><td>{{ p.tpm }}-{{ p.tpa }}</td><td>{{ p.ftm }}-{{ p.fta }}</td>
+          <td>{% if p.plus_minus is not none %}{{ '%+d'|format(p.plus_minus) }}{% else %}—{% endif %}</td>
+        </tr>
+        {% endfor %}
+        {% if s.totals %}
+        {% set t = s.totals %}
+        <tr class="total">
+          <td class="l">全隊</td><td></td><td>{{ t.pts }}</td><td>{{ t.reb }}</td><td>{{ t.ast }}</td><td>{{ t.stl }}</td><td>{{ t.blk }}</td><td>{{ t.tov }}</td><td>{{ t.pf }}</td>
+          <td>{{ t.fgm }}-{{ t.fga }}</td><td>{{ t.tpm }}-{{ t.tpa }}</td><td>{{ t.ftm }}-{{ t.fta }}</td><td></td>
+        </tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endfor %}
+<p class="muted small">只列出有上場的球員，依上場時間排序。全隊籃板包含團隊籃板，所以可能比球員加總多。</p>
+{% endblock %}

@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}{{ team.team_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ team.team_name }} <span class="muted" style="font-size:16px">{{ team.abbreviation }}</span></h1>
+    <p class="subtitle">{{ '東區' if team.conference == 'East' else '西區' }} · 戰績 {{ team.wins }} 勝 {{ team.losses }} 敗 · 主場 {{ team.home_wins }}-{{ team.home_losses }} · 客場 {{ team.away_wins }}-{{ team.away_losses }}</p>
+  </div>
+  <a class="btn secondary" href="{{ url_for('compare_teams', t1=team.team_id) }}">與其他球隊比較</a>
+</div>
+
+<div class="card">
+  <h2>本季場均（{{ stats.gp }} 場）</h2>
+  <div class="stat-row">
+    <div class="stat"><div class="k">得分</div><div class="v">{{ stats.ppg|num }}</div></div>
+    <div class="stat"><div class="k">失分</div><div class="v">{{ stats.opp_ppg|num }}</div></div>
+    <div class="stat"><div class="k">淨勝分</div><div class="v">{% if stats.diff is not none %}{{ '%+.1f'|format(stats.diff) }}{% else %}—{% endif %}</div></div>
+    <div class="stat"><div class="k">籃板</div><div class="v">{{ stats.rpg|num }}</div></div>
+    <div class="stat"><div class="k">助攻</div><div class="v">{{ stats.apg|num }}</div></div>
+    <div class="stat"><div class="k">失誤</div><div class="v">{{ stats.tpg|num }}</div></div>
+    <div class="stat"><div class="k">投籃 %</div><div class="v">{{ stats.fg_pct|num }}</div></div>
+    <div class="stat"><div class="k">三分 %</div><div class="v">{{ stats.fg3_pct|num }}</div></div>
+  </div>
+</div>
+
+<div class="card flush">
+  <h2>球員數據（代表本隊出賽）</h2>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr><th class="l">球員</th><th>出賽</th><th>時間</th><th>得分</th><th>籃板</th><th>助攻</th><th>投籃 %</th></tr>
+      </thead>
+      <tbody>
+        {% for p in roster %}
+        <tr>
+          <td class="l"><a class="name" href="{{ url_for('player_detail', player_id=p.player_id) }}">{{ full_name(p) }}</a>{% if p.position %}<span class="pos">{{ p.position }}</span>{% endif %}</td>
+          <td>{{ p.gp }}</td><td>{{ p.mpg|num }}</td><td>{{ p.ppg|num }}</td><td>{{ p.rpg|num }}</td><td>{{ p.apg|num }}</td><td>{{ p.fg_pct|num }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card flush">
+  <h2>本季賽果</h2>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th class="l">日期</th><th class="l">對手</th><th class="l">結果</th><th class="l">比分</th><th class="l"></th></tr></thead>
+      <tbody>
+        {% for gm in games %}
+        <tr>
+          <td class="l">{{ gm.game_date|date_zh }}</td>
+          <td class="l">{{ 'vs' if gm.is_home else '@' }} <a href="{{ url_for('team_detail', team_id=gm.opp_id) }}">{{ gm.opp_name }}</a>{% if gm.game_label %}<span class="tag">{{ gm.game_label }}</span>{% endif %}</td>
+          <td class="l">{% if gm.team_score > gm.opp_score %}<span class="w">勝</span>{% else %}<span class="l-res">敗</span>{% endif %}</td>
+          <td class="l">{{ gm.team_score }}–{{ gm.opp_score }}</td>
+          <td class="l"><a href="{{ url_for('game_detail', game_id=gm.game_id) }}">Box Score</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

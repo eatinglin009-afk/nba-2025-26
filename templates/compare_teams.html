@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}球隊比較{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>球隊比較</h1>
+    <p class="subtitle">選兩支球隊，比較本季戰績、場均數據與交手紀錄。</p>
+  </div>
+</div>
+
+<form class="card toolbar" method="get" action="{{ url_for('compare_teams') }}">
+  {% for key, sel, label in (('t1', t1_id, '球隊 A'), ('t2', t2_id, '球隊 B')) %}
+  <label class="field" style="flex:1; min-width:220px">{{ label }}
+    <select name="{{ key }}" required>
+      <option value="">— 請選擇 —</option>
+      {% for t in all_teams %}
+        <option value="{{ t.team_id }}" {{ 'selected' if t.team_id == sel }}>{{ t.team_name }}（{{ t.abbreviation }}）</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% endfor %}
+  <button class="btn" type="submit">比較</button>
+</form>
+
+{% if rows %}
+<div class="card flush">
+  <table class="compare-table">
+    <thead>
+      <tr>
+        <th><a href="{{ url_for('team_detail', team_id=t1.team_id) }}">{{ t1.team_name }}</a></th>
+        <th class="muted">項目</th>
+        <th><a href="{{ url_for('team_detail', team_id=t2.team_id) }}">{{ t2.team_name }}</a></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="{{ 'best' if r.better == 'a' }}">{{ r.a if r.text else r.a|num(r.digits) }}</td>
+        <td class="label">{{ r.label }}</td>
+        <td class="{{ 'best' if r.better == 'b' }}">{{ r.b if r.text else r.b|num(r.digits) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card flush">
+  <h2>本季交手紀錄</h2>
+  <table>
+    <thead><tr><th class="l">日期</th><th class="l">比賽</th><th class="l">勝方</th><th class="l"></th></tr></thead>
+    <tbody>
+      {% for gm in h2h %}
+      <tr>
+        <td class="l">{{ gm.game_date|date_zh }}</td>
+        <td class="l">{{ t1.abbreviation }} {{ gm.team_score }}–{{ gm.opp_score }} {{ t2.abbreviation }}（{{ '主場' if gm.is_home else '客場' }}）{% if gm.game_label %}<span class="tag">{{ gm.game_label }}</span>{% endif %}</td>
+        <td class="l name">{{ t1.abbreviation if gm.team_score > gm.opp_score else t2.abbreviation }}</td>
+        <td class="l"><a href="{{ url_for('game_detail', game_id=gm.game_id) }}">Box Score</a></td>
+      </tr>
+      {% else %}
+      <tr><td class="l muted" colspan="4">本季兩隊還沒交手過。</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} · NBA {{ season }} 賽季數據庫</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="{{ url_for('index') }}">NBA {{ season }}<span>賽季數據庫</span></a>
+    {% set ep = request.endpoint %}
+    <nav class="nav">
+      <a href="{{ url_for('index') }}" class="{{ 'active' if ep in ('index', 'player_detail') }}">球員排行</a>
+      <a href="{{ url_for('compare') }}" class="{{ 'active' if ep == 'compare' }}">球員比較</a>
+      <a href="{{ url_for('teams') }}" class="{{ 'active' if ep in ('teams', 'team_detail') }}">球隊戰績</a>
+      <a href="{{ url_for('compare_teams') }}" class="{{ 'active' if ep == 'compare_teams' }}">球隊比較</a>
+      <a href="{{ url_for('games') }}" class="{{ 'active' if ep in ('games', 'game_detail') }}">賽程比分</a>
+    </nav>
+    <div class="admin-area">
+      {% if is_admin %}
+        <span class="team-tag badge">管理員</span>
+        <a href="{{ url_for('create') }}">＋新增球員</a>
+        <form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <button type="submit">登出</button>
+        </form>
+      {% else %}
+        <a href="{{ url_for('login', next=request.path) }}">管理員登入</a>
+      {% endif %}
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+      <div class="flash {{ category }}">{{ message }}</div>
+    {% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p>製作：<strong>{{ author.name }}</strong>　{{ author.school }} {{ author.department }} {{ author.class }}　學號 {{ author.student_id }}</p>
+    <p>資料來源：Kaggle「Historical NBA Data and Player Box Scores」（eoinamoore）　·　僅收錄 {{ season }} 例行賽{% if data_through %}，資料更新至 {{ data_through }}{% endif %}</p>
+  </div>
+</footer>
+</body>
+</html>

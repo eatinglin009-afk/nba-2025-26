@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}球員排行{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ season }} 賽季球員排行</h1>
+    <p class="subtitle">
+      {% if search %}搜尋「{{ search }}」：共 {{ players|length }} 位球員
+      {% else %}依場均{{ sorts[sort] }}排序，出賽至少 {{ min_gp }} 場，顯示前 50 名{% endif %}
+    </p>
+  </div>
+  <form class="toolbar" method="get" action="{{ url_for('index') }}">
+    <label class="field">搜尋球員
+      <input type="search" name="search" value="{{ search }}" placeholder="例如 Curry、LeBron">
+    </label>
+    <label class="field">排序
+      <select name="sort">
+        {% for key, label in sorts.items() %}
+          <option value="{{ key }}" {{ 'selected' if key == sort }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="field">最少出賽
+      <select name="min_gp">
+        {% for n in (0, 1, 10, 20) %}
+          <option value="{{ n }}" {{ 'selected' if n == min_gp }}>{{ n }} 場</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="btn" type="submit">查詢</button>
+    {% if search %}<a class="btn secondary" href="{{ url_for('index') }}">清除</a>{% endif %}
+  </form>
+</div>
+
+<div class="card flush">
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th class="l">#</th><th class="l">球員</th><th class="l">球隊</th>
+          <th>出賽</th>
+          {% for key, label in [('mpg','時間'),('ppg','得分'),('rpg','籃板'),('apg','助攻'),('spg','抄截'),('bpg','阻攻'),('eff','EFF')] %}
+            <th class="{{ 'sorted' if key == sort }}">
+              <a href="{{ url_for('index', sort=key, min_gp=min_gp, search=search or None) }}">{{ label }}</a>
+            </th>
+          {% endfor %}
+          {% if is_admin %}<th>管理</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in players %}
+        <tr>
+          <td class="l rank">{{ loop.index }}</td>
+          <td class="l"><a class="name" href="{{ url_for('player_detail', player_id=p.player_id) }}">{{ full_name(p) }}</a>{% if p.position %}<span class="pos">{{ p.position }}</span>{% endif %}</td>
+          <td class="l">{% if p.team %}<a class="team-tag" href="{{ url_for('team_detail', team_id=p.team_id) }}">{{ p.team }}</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td>{{ p.gp }}</td>
+          {% for key in ('mpg','ppg','rpg','apg','spg','bpg','eff') %}
+            <td class="{{ 'sorted' if key == sort }}">{{ p[key]|num }}</td>
+          {% endfor %}
+          {% if is_admin %}<td><a href="{{ url_for('update', player_id=p.player_id) }}">編輯</a></td>{% endif %}
+        </tr>
+        {% else %}
+        <tr><td class="l muted" colspan="12">找不到符合條件的球員。</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<p class="muted small">EFF（效率值）＝ 得分 + 籃板 + 助攻 + 抄截 + 阻攻 − 投籃未進 − 罰球未進 − 失誤。平均只計算有上場的比賽。</p>
+{% endblock %}

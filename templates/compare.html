@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}球員比較{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>球員比較</h1>
+    <p class="subtitle">選兩位球員，比較本季場均數據；較好的一方會標示顏色。</p>
+  </div>
+</div>
+
+<form class="card toolbar" method="get" action="{{ url_for('compare') }}">
+  {% for key, sel, label in (('p1', p1_id, '球員 A'), ('p2', p2_id, '球員 B')) %}
+  <label class="field" style="flex:1; min-width:240px">{{ label }}
+    <select name="{{ key }}" required>
+      <option value="">— 請選擇 —</option>
+      {% for pl in all_players %}
+        <option value="{{ pl.player_id }}" {{ 'selected' if pl.player_id == sel }}>{{ full_name(pl) }}{% if pl.team %}（{{ pl.team }}）{% endif %}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% endfor %}
+  <button class="btn" type="submit">比較</button>
+</form>
+
+{% if p1 and p2 %}
+<div class="card flush">
+  <table class="compare-table">
+    <thead>
+      <tr>
+        <th><a href="{{ url_for('player_detail', player_id=p1.player_id) }}">{{ full_name(p1) }}</a><div class="muted small">{{ p1.team or '—' }} · {{ p1.position or '—' }}</div></th>
+        <th class="muted">項目</th>
+        <th><a href="{{ url_for('player_detail', player_id=p2.player_id) }}">{{ full_name(p2) }}</a><div class="muted small">{{ p2.team or '—' }} · {{ p2.position or '—' }}</div></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="{{ 'best' if r.better == 'a' }}">{{ r.a|num(r.digits) }}</td>
+        <td class="label">{{ r.label }}</td>
+        <td class="{{ 'best' if r.better == 'b' }}">{{ r.b|num(r.digits) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p class="muted small">失誤是越少越好；命中率以整季命中數 ÷ 出手數計算。</p>
+{% endif %}
+{% endblock %}

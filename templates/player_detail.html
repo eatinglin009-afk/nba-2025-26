@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}{{ full_name(p) }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ full_name(p) }}{% if p.position %}<span class="pos" style="font-size:16px">{{ p.position }}</span>{% endif %}</h1>
+    <p class="subtitle">
+      {% if teams_played %}本季效力：{% for t in teams_played %}{{ t }}{% if not loop.last %} → {% endif %}{% endfor %}{% else %}本季尚未出賽{% endif %}
+    </p>
+  </div>
+  <div class="toolbar">
+    {% if p.gp %}<a class="btn secondary" href="{{ url_for('compare', p1=p.player_id) }}">與其他球員比較</a>{% endif %}
+    {% if is_admin %}
+      <a class="btn secondary" href="{{ url_for('update', player_id=p.player_id) }}">編輯</a>
+      <form method="post" action="{{ url_for('delete', player_id=p.player_id) }}"
+            onsubmit='return confirm({{ ("確定要刪除 " ~ full_name(p) ~ " 和他的所有比賽數據嗎？")|tojson }});'>
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <button class="btn danger" type="submit">刪除</button>
+      </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h2>基本資料</h2>
+    <dl class="facts">
+      <dt>目前球隊</dt><dd>{% if p.team %}<a href="{{ url_for('team_detail', team_id=p.team_id) }}">{{ p.team }}</a>{% else %}—{% endif %}</dd>
+      <dt>位置</dt><dd>{{ p.position or '—' }}</dd>
+      <dt>身高</dt><dd>{{ p.height_cm|height }}</dd>
+      <dt>體重</dt><dd>{{ p.weight_kg|weight }}</dd>
+      <dt>生日</dt><dd>{% if p.birth_date %}{{ p.birth_date }}（{{ age }} 歲）{% else %}—{% endif %}</dd>
+      <dt>國籍</dt><dd>{{ p.country or '—' }}</dd>
+    </dl>
+    {% if not p.height_cm %}<p class="muted small" style="margin:12px 0 0">資料來源缺少這位球員的部分基本資料。</p>{% endif %}
+  </div>
+  <div class="card">
+    <h2>本季平均（{{ p.gp }} 場）</h2>
+    <div class="stat-row">
+      <div class="stat"><div class="k">得分</div><div class="v">{{ p.ppg|num }}</div></div>
+      <div class="stat"><div class="k">籃板</div><div class="v">{{ p.rpg|num }}</div></div>
+      <div class="stat"><div class="k">助攻</div><div class="v">{{ p.apg|num }}</div></div>
+      <div class="stat"><div class="k">效率值</div><div class="v">{{ p.eff|num }}</div></div>
+    </div>
+    <div class="stat-row" style="margin-top:12px">
+      <div class="stat"><div class="k">投籃 %</div><div class="v">{{ p.fg_pct|num }}</div></div>
+      <div class="stat"><div class="k">三分 %</div><div class="v">{{ p.fg3_pct|num }}</div></div>
+      <div class="stat"><div class="k">罰球 %</div><div class="v">{{ p.ft_pct|num }}</div></div>
+      <div class="stat"><div class="k">上場時間</div><div class="v">{{ p.mpg|num }}</div></div>
+    </div>
+  </div>
+</div>
+
+<div class="card flush">
+  <h2>逐場紀錄</h2>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th class="l">日期</th><th class="l">對手</th><th class="l">結果</th>
+          <th>時間</th><th>得分</th><th>籃板</th><th>助攻</th><th>抄截</th><th>阻攻</th><th>失誤</th>
+          <th>投籃</th><th>三分</th><th>罰球</th><th>+/−</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for gm in games %}
+        <tr>
+          <td class="l"><a href="{{ url_for('game_detail', game_id=gm.game_id) }}">{{ gm.game_date }}</a></td>
+          <td class="l">{{ 'vs' if gm.is_home else '@' }} <a href="{{ url_for('team_detail', team_id=gm.opp_id) }}">{{ gm.opp }}</a>{% if gm.game_label %}<span class="tag">{{ gm.game_label }}</span>{% endif %}</td>
+          <td class="l">{% if gm.team_score > gm.opp_score %}<span class="w">勝</span>{% else %}<span class="l-res">敗</span>{% endif %} {{ gm.team_score }}–{{ gm.opp_score }}</td>
+          <td>{{ gm.minutes|num(0) }}</td><td>{{ gm.pts }}</td><td>{{ gm.reb }}</td><td>{{ gm.ast }}</td>
+          <td>{{ gm.stl }}</td><td>{{ gm.blk }}</td><td>{{ gm.tov }}</td>
+          <td>{{ gm.fgm }}-{{ gm.fga }}</td><td>{{ gm.tpm }}-{{ gm.tpa }}</td><td>{{ gm.ftm }}-{{ gm.fta }}</td>
+          <td>{% if gm.plus_minus is not none %}{{ '%+d'|format(gm.plus_minus) }}{% else %}—{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr><td class="l muted" colspan="14">本季沒有出賽紀錄。</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}球隊戰績{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ season }} 球隊戰績</h1>
+    <p class="subtitle">依勝率排名；勝差（GB）是與分區第一名的差距。點球隊名稱看詳細資料。</p>
+  </div>
+</div>
+
+<div class="grid-2">
+  {% for conf, label in (('East', '東區'), ('West', '西區')) %}
+  <div class="card flush">
+    <h2>{{ label }}</h2>
+    <table>
+      <thead>
+        <tr><th class="l">#</th><th class="l">球隊</th><th>勝</th><th>敗</th><th>勝率</th><th>勝差</th><th>主場</th><th>客場</th></tr>
+      </thead>
+      <tbody>
+        {% for t in standings[conf] %}
+        <tr>
+          <td class="l rank">{{ loop.index }}</td>
+          <td class="l"><a class="name" href="{{ url_for('team_detail', team_id=t.team_id) }}">{{ t.nickname }}</a> <span class="muted small">{{ t.abbreviation }}</span></td>
+          <td>{{ t.wins }}</td>
+          <td>{{ t.losses }}</td>
+          <td>{{ '%.3f'|format(t.pct) }}</td>
+          <td>{{ '—' if t.gb == 0 else t.gb|num }}</td>
+          <td>{{ t.home_wins }}-{{ t.home_losses }}</td>
+          <td>{{ t.away_wins }}-{{ t.away_losses }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% set editing = mode == 'update' %}
+{% block title %}{{ '編輯球員' if editing else '新增球員' }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ '編輯球員：' ~ full_name(data) if editing else '新增球員' }}</h1>
+    <p class="subtitle">標 * 的欄位必填；其他欄位可以留空。</p>
+  </div>
+</div>
+
+{% if errors %}
+<div class="flash error"><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+<form class="card" method="post">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div class="form-grid">
+    <label class="field">名字 First name *
+      <input type="text" name="first_name" value="{{ data.first_name or '' }}" required maxlength="50">
+    </label>
+    <label class="field">姓氏 Last name
+      <input type="text" name="last_name" value="{{ data.last_name or '' }}" maxlength="50">
+    </label>
+    <label class="field">位置
+      <select name="position">
+        <option value="">—</option>
+        {% for pos in positions %}<option value="{{ pos }}" {{ 'selected' if data.position == pos }}>{{ pos }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="field">國籍
+      <input type="text" name="country" value="{{ data.country or '' }}" maxlength="50">
+    </label>
+    <label class="field">身高（公分，150–240）
+      <input type="number" name="height_cm" value="{{ data.height_cm or '' }}" min="150" max="240">
+    </label>
+    <label class="field">體重（公斤，50–180）
+      <input type="number" name="weight_kg" value="{{ data.weight_kg or '' }}" min="50" max="180">
+    </label>
+    <label class="field">生日
+      <input type="date" name="birth_date" value="{{ data.birth_date or '' }}">
+    </label>
+  </div>
+  <div class="form-actions">
+    <button class="btn" type="submit">{{ '儲存修改' if editing else '新增' }}</button>
+    <a class="btn secondary" href="{{ url_for('player_detail', player_id=data.player_id) if editing else url_for('index') }}">取消</a>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}賽程比分{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>賽程比分</h1>
+    <p class="subtitle">
+      {% if limited %}最近 50 場比賽{% else %}共 {{ total }} 場{% endif %}
+      {% if bounds.lo %}· 可查詢 {{ bounds.lo }} ~ {{ bounds.hi }}{% endif %}
+    </p>
+  </div>
+  <form class="toolbar" method="get" action="{{ url_for('games') }}">
+    <label class="field">日期
+      <input type="date" name="date" value="{{ selected_date }}" min="{{ bounds.lo }}" max="{{ bounds.hi }}">
+    </label>
+    <label class="field">球隊
+      <select name="team">
+        <option value="">全部球隊</option>
+        {% for t in all_teams %}
+          <option value="{{ t.team_id }}" {{ 'selected' if t.team_id == team_id }}>{{ t.team_name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="btn" type="submit">查詢</button>
+    {% if not limited %}<a class="btn secondary" href="{{ url_for('games') }}">清除</a>{% endif %}
+  </form>
+</div>
+
+{% if warning %}<div class="flash error">{{ warning }}</div>{% endif %}
+
+{% for day, day_games in days.items() %}
+<section class="day">
+  <h2>{{ day|date_zh }}</h2>
+  <div class="games-list">
+    {% for gm in day_games %}
+    {% set home_win = gm.final_score_home > gm.final_score_away %}
+    <a class="game-card" href="{{ url_for('game_detail', game_id=gm.game_id) }}">
+      <div class="row {{ 'winner' if not home_win }}"><span>{{ gm.away_name }}<span class="side">客</span></span><span>{{ gm.final_score_away }}</span></div>
+      <div class="row {{ 'winner' if home_win }}"><span>{{ gm.home_name }}<span class="side">主</span></span><span>{{ gm.final_score_home }}</span></div>
+      {% if gm.game_label %}<div class="meta">{{ gm.game_label }}</div>{% endif %}
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% else %}
+  {% if not warning %}<div class="card muted">這個條件下沒有比賽。</div>{% endif %}
+{% endfor %}
+{% endblock %}
