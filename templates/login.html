@@ -3,7 +3,7 @@
 {% block content %}
 <div class="card" style="max-width:420px; margin:40px auto">
   <h1 style="font-size:22px; margin-bottom:6px">管理員登入</h1>
-  <p class="muted small" style="margin-top:0">登入後可以新增、修改、刪除球員資料。</p>
+  <p class="muted small" style="margin-top:0">登入後可以新增、修改、刪除球員資料。{% if on_vercel %}<br>線上展示版的修改只會暫時保存，伺服器重新啟動後會恢復成原始資料。{% endif %}</p>
   <form method="post" action="{{ url_for('login') }}">
     <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
     <input type="hidden" name="next" value="{{ next_url }}">

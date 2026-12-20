@@ -4,7 +4,14 @@
 
 ## 專案來源說明
 
-本專案初版（2024-25 賽季）由我與黃致瑋共同開發。本次繳交的 2025-26 版由我個人更新，更新內容見下方「與初版的差異」。
+本專案初版（2024-25 賽季）由我與賴詠杰、吳承諺、黃致瑋共同開發。本次繳交的 2025-26 版由我個人更新，更新內容見下方「與初版的差異」。
+
+## 線上網站
+
+網站部署在 Vercel，打開網址、輸入密碼就能使用，不需要安裝任何東西。網址和密碼寫在專案簡報的第一頁。
+
+- 線上版的資料庫是唯讀的。管理員新增、修改、刪除的資料只會暫時保存，伺服器重新啟動後會恢復成原始資料。
+- 進站密碼和管理員密碼可以在 Vercel 專案的 **Settings → Environment Variables** 設定（見下方「密碼設定」）。
 
 ## 功能
 
@@ -18,49 +25,63 @@
 | 球隊比較 | `/compare_teams` | 兩隊數據比較與本季交手紀錄 |
 | 賽程比分 | `/games` | 依日期及球隊查詢比賽 |
 | 比賽詳細 | `/game/<id>` | 各節比分與雙方完整 box score |
-| 管理員 | `/login` | 以密碼登入後可新增、修改、刪除球員 |
+| 管理員 | `/login` | 以管理員密碼登入後可新增、修改、刪除球員 |
+| 進站密碼 | `/gate` | 第一次進入網站時要輸入密碼 |
 
-## 安裝與執行
+## 在自己電腦執行
 
-需要 Python 3.10 以上和 PostgreSQL。
+只需要 Python 3.10 以上。資料庫 `nba.db` 已經附在專案裡，不用另外安裝資料庫軟體。
 
-1. 建立資料庫：
+```bash
+pip install -r requirements.txt
+```
 
-   ```bash
-   createdb -U postgres nba
-   ```
+```bash
+python app.py
+```
 
-2. 安裝套件：
+然後用瀏覽器打開 http://127.0.0.1:5000 。
 
-   ```bash
-   pip install -r requirements.txt
-   ```
+### 部署到 Vercel
 
-3. 匯入資料。把 Kaggle 的 `Games.csv`、`Players.csv`、`PlayerStatistics.csv`、`TeamStatistics.csv` 放在同一個資料夾，然後執行（會自動建立資料表）：
+1. 用 GitHub 帳號登入 [Vercel](https://vercel.com)。
+2. 按 **Add New → Project**，選這個 repo，按 **Deploy**。Vercel 會自動認出 `app.py` 裡的 Flask 程式，不需要其他設定。
+3. 之後每次推送到 GitHub，Vercel 都會自動更新網站。
 
-   ```bash
-   python import_csv.py CSV資料夾路徑
-   ```
+### 密碼設定
 
-4. 啟動網站，然後用瀏覽器打開 http://127.0.0.1:5000 ：
+| 環境變數 | 用途 | 沒設定時 |
+|---|---|---|
+| `SITE_PASSWORD` | 進入網站的密碼 | 見 `config.py` |
+| `NBA_ADMIN_PASSWORD` | 管理員密碼 | 見 `config.py` |
+| `NBA_SECRET_KEY` | 登入狀態的加密金鑰 | 由兩個密碼推算 |
 
-   ```bash
-   python app.py
-   ```
+這個 repo 是公開的，`config.py` 裡的預設密碼任何人都看得到。正式使用時，建議在 Vercel 設定上面的環境變數，改成別的密碼。
 
-資料庫連線預設為 `postgres` / `123456` @ `localhost:5432`，資料庫名稱 `nba`。要改的話，在 `config.py` 修改，或設定環境變數 `NBA_DB_NAME`、`NBA_DB_USER`、`NBA_DB_PASSWORD`、`NBA_DB_HOST`、`NBA_DB_PORT`。
+### 重新匯入資料（選用）
 
-管理員密碼預設為 `admin2025`，可用環境變數 `NBA_ADMIN_PASSWORD` 修改。
+想用新的 Kaggle CSV 更新資料時才需要。把 `Games.csv`、`Players.csv`、`PlayerStatistics.csv`、`TeamStatistics.csv` 放在同一個資料夾，然後執行：
+
+```bash
+pip install -r requirements-import.txt
+```
+
+```bash
+python import_csv.py CSV資料夾路徑
+```
+
+程式會重新產生 `nba.db`，並自動驗證資料。
 
 ## 檔案
 
 | 檔案 | 內容 |
 |---|---|
+| `nba.db` | SQLite 資料庫（由 `import_csv.py` 產生） |
 | `schema.sql` | 資料表、索引、條件約束與兩個 VIEW（`team_record` 球隊戰績、`player_season` 球員本季平均） |
 | `import_csv.py` | ETL：讀取 CSV、篩選 2025-26 例行賽、清理資料、寫入資料庫並驗證 |
-| `app.py` | Flask 網站與所有 SQL 查詢 |
-| `config.py` | 資料庫連線、賽季與作者資訊 |
-| `templates/`、`static/` | 網頁版面與樣式 |
+| `app.py` | Flask 網站、進站密碼與所有 SQL 查詢 |
+| `config.py` | 資料庫位置、密碼、賽季與作者資訊 |
+| `templates/`、`public/static/` | 網頁版面與樣式 |
 
 ## 與初版的差異
 
@@ -83,6 +104,8 @@
 
 ### 網站
 
+- **直接上網使用**：資料庫從 PostgreSQL 改成 SQLite，整個資料庫是一個 1 MB 的檔案，跟程式一起放在 repo 裡，所以可以部署到 Vercel，打開網址就能用，也不用安裝資料庫軟體。
+- **進站密碼**：輸入密碼才能瀏覽網站。
 - 新增球員個人頁、球隊戰績排名、各節比分、交手紀錄、依球隊查詢賽程（第二次作業規劃的功能）。
 - 命中率改用整季命中數 ÷ 出手數，不再平均每場的命中率。
 - **管理員權限**：初版任何人打開 `/toggle_role` 就能變成管理員。新版改成密碼登入，所有表單加上 CSRF 防護。

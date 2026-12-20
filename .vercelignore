@@ -1,0 +1,5 @@
+# 這些檔案線上網站用不到，不上傳到 Vercel
+screenshots/
+Demo影片大綱.md
+import_csv.py
+requirements-import.txt

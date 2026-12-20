@@ -78,6 +78,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color:
 .flash { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 14px; border: 1px solid; }
 .flash.success { background: #ecf8f0; border-color: #b7e2c5; color: #0f5a2e; }
 .flash.error { background: #fdf0ef; border-color: #f3c4bf; color: #8f1d13; }
+.flash.info { background: var(--accent-soft); border-color: #c5d3ee; color: #1a3466; }
 .flash ul { margin: 0; padding-left: 18px; }
 
 /* ---------- 表格 ---------- */
@@ -137,3 +138,9 @@ th a { color: inherit; }
 .site-footer { border-top: 1px solid var(--line); background: #fff; color: var(--muted); font-size: 13px; padding: 18px 0 24px; }
 .site-footer p { margin: 2px 0; }
 .site-footer strong { color: var(--ink-2); }
+
+/* ---------- 進站密碼頁 ---------- */
+.gate-card { max-width: 420px; margin: 48px auto; }
+.gate-card h1 { font-size: 22px; margin-bottom: 6px; }
+.gate-card p { margin-top: 0; }
+.gate-card input[type=password] { width: 100%; }

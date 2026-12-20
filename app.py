@@ -1,23 +1,34 @@
 """NBA 2025-26 賽季數據庫：Flask 網站。
 
-執行：python app.py，然後打開 http://127.0.0.1:5000
+在自己電腦執行：
+    pip install -r requirements.txt
+    python app.py
+然後打開 http://127.0.0.1:5000
+
+線上版部署在 Vercel：Vercel 會自動找到本檔的 app 物件。
 """
 import hmac
+import os
 import secrets
+import shutil
+import sqlite3
 from datetime import date, datetime
 from functools import wraps
+from pathlib import Path
 
-import psycopg2
-import psycopg2.errors
-import psycopg2.extras
 from flask import (Flask, abort, flash, g, redirect, render_template, request,
                    session, url_for)
 
-from config import (ADMIN_PASSWORD, AUTHOR, DB_CONFIG, DEFAULT_MIN_GP, SEASON,
-                    SECRET_KEY)
+from config import (ADMIN_PASSWORD, AUTHOR, DB_PATH, DEFAULT_MIN_GP, ON_VERCEL,
+                    SEASON, SECRET_KEY, SITE_PASSWORD)
 
-app = Flask(__name__)
+# 樣式檔放在 public/static：線上版由 Vercel 直接提供，在自己電腦執行時由 Flask 提供
+app = Flask(__name__, static_folder="public/static", static_url_path="/static")
 app.secret_key = SECRET_KEY
+app.config.update(
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=ON_VERCEL,  # 線上版只用 HTTPS 傳送登入狀態
+)
 
 POSITIONS = ["G", "F", "C", "G-F", "F-C", "G-F-C"]
 
@@ -25,10 +36,32 @@ POSITIONS = ["G", "F", "C", "G-F", "F-C", "G-F-C"]
 # ---------------------------------------------------------------------------
 # 資料庫工具：每個請求共用一條連線，請求結束自動關閉
 # ---------------------------------------------------------------------------
+def db_file():
+    """回傳要使用的資料庫檔案。
+
+    Vercel 上專案檔案是唯讀的，只有 /tmp 可以寫入，所以第一次使用時把 nba.db
+    複製到 /tmp。管理員在線上做的修改只存在這份複本裡，伺服器重新啟動就會恢復原狀。
+    """
+    if not ON_VERCEL:
+        return DB_PATH
+    live = Path("/tmp/nba.db")
+    if not live.exists():
+        tmp = live.with_name(f"nba.{os.getpid()}.copy")
+        shutil.copyfile(DB_PATH, tmp)
+        os.replace(tmp, live)  # 一次換上完整的檔案，避免讀到複製到一半的資料庫
+    return live
+
+
+def dict_row(cursor, row):
+    """讓查詢結果可以用欄位名稱取值，例如 row["ppg"]。"""
+    return {col[0]: value for col, value in zip(cursor.description, row)}
+
+
 def get_db():
     if "db" not in g:
-        g.db = psycopg2.connect(**DB_CONFIG, cursor_factory=psycopg2.extras.RealDictCursor)
-        g.db.autocommit = True  # 每條 SQL 自成一個交易
+        g.db = sqlite3.connect(db_file(), isolation_level=None)  # 每條 SQL 自成一個交易
+        g.db.row_factory = dict_row
+        g.db.execute("PRAGMA foreign_keys = ON")  # SQLite 預設不檢查外鍵，要手動開啟
     return g.db
 
 
@@ -40,23 +73,49 @@ def close_db(_exc):
 
 
 def query(sql, params=(), one=False):
-    with get_db().cursor() as cur:
-        cur.execute(sql, params or None)  # 沒有參數時不解析 %，避免 LIKE '%' 出錯
-        rows = cur.fetchall()
+    rows = get_db().execute(sql, params).fetchall()
     if one:
         return rows[0] if rows else None
     return rows
 
 
 def execute(sql, params=()):
-    with get_db().cursor() as cur:
-        cur.execute(sql, params)
-        return cur.fetchone() if cur.description else None
+    """執行新增、修改、刪除，回傳新增那一筆的編號。"""
+    return get_db().execute(sql, params).lastrowid
 
 
 # ---------------------------------------------------------------------------
-# 安全性：管理員登入、CSRF 防護
+# 安全性：進站密碼、管理員登入、CSRF 防護
 # ---------------------------------------------------------------------------
+def safe_next(url):
+    """只允許跳回本站的網址，避免被利用跳到別的網站。"""
+    if not url or not url.startswith("/") or url.startswith("//") or "\\" in url:
+        return url_for("index")
+    return url
+
+
+@app.before_request
+def require_site_password():
+    """還沒輸入進站密碼的人，一律先送到密碼頁。"""
+    if session.get("site_ok") or request.endpoint in ("gate", "static"):
+        return None
+    target = request.full_path if request.query_string else request.path
+    return redirect(url_for("gate", next=target))
+
+
+@app.route("/gate", methods=["GET", "POST"])
+def gate():
+    next_url = safe_next(request.values.get("next", ""))
+    if session.get("site_ok"):
+        return redirect(next_url)
+    if request.method == "POST":
+        if hmac.compare_digest(request.form.get("password", "").encode(), SITE_PASSWORD.encode()):
+            session["site_ok"] = True
+            return redirect(next_url)
+        flash("密碼錯誤，請再試一次。", "error")
+    return render_template("gate.html", next_url=next_url)
+
+
 def is_admin():
     return session.get("role") == "admin"
 
@@ -90,7 +149,7 @@ def check_csrf():
 def inject_globals():
     try:
         latest = query("SELECT MAX(game_date) AS d FROM game", one=True)["d"]
-    except psycopg2.Error:
+    except sqlite3.Error:
         latest = None
     return {
         "season": SEASON,
@@ -98,6 +157,7 @@ def inject_globals():
         "is_admin": is_admin(),
         "csrf_token": csrf_token,
         "data_through": latest,
+        "on_vercel": ON_VERCEL,
     }
 
 
@@ -122,8 +182,19 @@ def fmt_weight(kg):
     return "—" if kg is None else f"{kg} kg"
 
 
+def to_date(value):
+    """SQLite 的日期存成 'YYYY-MM-DD' 文字，需要計算時轉成 date。"""
+    if value is None or isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
 @app.template_filter("date_zh")
 def fmt_date(d):
+    d = to_date(d)
     if d is None:
         return "—"
     weekday = "一二三四五六日"[d.weekday()]
@@ -138,6 +209,7 @@ app.jinja_env.globals["full_name"] = full_name
 
 
 def age_on(birth, today=None):
+    birth = to_date(birth)
     if birth is None:
         return None
     today = today or date.today()
@@ -163,10 +235,12 @@ def index():
     if min_gp is None:
         min_gp = 0 if search else DEFAULT_MIN_GP
 
-    where, params = ["gp >= %s"], [min_gp]
+    where, params = ["gp >= ?"], [min_gp]
     if search:
+        # 跳脫 \ % _，讓使用者輸入的符號只當成一般文字（SQLite 的 LIKE 不分英文大小寫）
         pattern = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        where.append("(first_name ILIKE %s OR last_name ILIKE %s OR first_name || ' ' || last_name ILIKE %s)")
+        where.append("(first_name LIKE ? ESCAPE '\\' OR last_name LIKE ? ESCAPE '\\'"
+                     " OR first_name || ' ' || last_name LIKE ? ESCAPE '\\')")
         params += [pattern, pattern, pattern]
     params.append(100 if search else 50)
 
@@ -176,8 +250,8 @@ def index():
                gp, mpg, ppg, rpg, apg, spg, bpg, eff
         FROM player_season
         WHERE {" AND ".join(where)}
-        ORDER BY {sort} DESC NULLS LAST, ppg DESC NULLS LAST, player_id
-        LIMIT %s
+        ORDER BY ({sort} IS NULL), {sort} DESC, (ppg IS NULL), ppg DESC, player_id
+        LIMIT ?
     """, params)
 
     return render_template("index.html", players=players, search=search, sort=sort,
@@ -201,14 +275,14 @@ GAME_LOG_SQL = """
     JOIN team t   ON t.team_id = s.team_id
     JOIN team opp ON opp.team_id = CASE WHEN g.home_team_id = s.team_id
                                         THEN g.away_team_id ELSE g.home_team_id END
-    WHERE s.player_id = %s
+    WHERE s.player_id = ?
     ORDER BY g.game_date DESC, g.game_id DESC
 """
 
 
 @app.route("/player/<int:player_id>")
 def player_detail(player_id):
-    player = query("SELECT * FROM player_season WHERE player_id = %s", (player_id,), one=True)
+    player = query("SELECT * FROM player_season WHERE player_id = ?", (player_id,), one=True)
     if not player:
         abort(404)
     games = query(GAME_LOG_SQL, (player_id,))
@@ -243,8 +317,8 @@ def compare():
     """)
     p1_id = request.args.get("p1", type=int)
     p2_id = request.args.get("p2", type=int)
-    p1 = query("SELECT * FROM player_season WHERE player_id = %s", (p1_id,), one=True) if p1_id else None
-    p2 = query("SELECT * FROM player_season WHERE player_id = %s", (p2_id,), one=True) if p2_id else None
+    p1 = query("SELECT * FROM player_season WHERE player_id = ?", (p1_id,), one=True) if p1_id else None
+    p2 = query("SELECT * FROM player_season WHERE player_id = ?", (p2_id,), one=True) if p2_id else None
 
     rows = []
     if p1 and p2:
@@ -295,19 +369,19 @@ TEAM_STATS_SQL = """
            ROUND(100.0 * SUM(s.ftm) / NULLIF(SUM(s.fta), 0), 1) AS ft_pct
     FROM team_game_stats s
     JOIN team_game_stats o ON o.game_id = s.game_id AND o.team_id <> s.team_id
-    WHERE s.team_id = %s
+    WHERE s.team_id = ?
 """
 
 TEAM_GAMES_SQL = """
     SELECT g.game_id, g.game_date, g.game_label,
-           (g.home_team_id = %(tid)s) AS is_home,
+           (g.home_team_id = :tid) AS is_home,
            opp.team_id AS opp_id, opp.abbreviation AS opp, opp.team_name AS opp_name,
-           CASE WHEN g.home_team_id = %(tid)s THEN g.final_score_home ELSE g.final_score_away END AS team_score,
-           CASE WHEN g.home_team_id = %(tid)s THEN g.final_score_away ELSE g.final_score_home END AS opp_score
+           CASE WHEN g.home_team_id = :tid THEN g.final_score_home ELSE g.final_score_away END AS team_score,
+           CASE WHEN g.home_team_id = :tid THEN g.final_score_away ELSE g.final_score_home END AS opp_score
     FROM game g
-    JOIN team opp ON opp.team_id = CASE WHEN g.home_team_id = %(tid)s
+    JOIN team opp ON opp.team_id = CASE WHEN g.home_team_id = :tid
                                         THEN g.away_team_id ELSE g.home_team_id END
-    WHERE %(tid)s IN (g.home_team_id, g.away_team_id)
+    WHERE :tid IN (g.home_team_id, g.away_team_id)
       {extra}
     ORDER BY g.game_date DESC, g.game_id DESC
 """
@@ -315,7 +389,7 @@ TEAM_GAMES_SQL = """
 
 @app.route("/team/<int:team_id>")
 def team_detail(team_id):
-    team = query("SELECT r.*, t.city FROM team_record r JOIN team t USING (team_id) WHERE team_id = %s",
+    team = query("SELECT r.*, t.city FROM team_record r JOIN team t USING (team_id) WHERE team_id = ?",
                  (team_id,), one=True)
     if not team:
         abort(404)
@@ -330,7 +404,7 @@ def team_detail(team_id):
                ROUND(100.0 * SUM(s.fgm) / NULLIF(SUM(s.fga), 0), 1) AS fg_pct
         FROM player_game_stats s
         JOIN player p ON p.player_id = s.player_id
-        WHERE s.team_id = %s
+        WHERE s.team_id = ?
         GROUP BY p.player_id
         ORDER BY ppg DESC, mpg DESC
     """, (team_id,))
@@ -354,8 +428,8 @@ def compare_teams():
     t1 = t2 = None
     rows, h2h = [], []
     if t1_id and t2_id:
-        t1 = query("SELECT * FROM team_record WHERE team_id = %s", (t1_id,), one=True)
-        t2 = query("SELECT * FROM team_record WHERE team_id = %s", (t2_id,), one=True)
+        t1 = query("SELECT * FROM team_record WHERE team_id = ?", (t1_id,), one=True)
+        t2 = query("SELECT * FROM team_record WHERE team_id = ?", (t2_id,), one=True)
     if t1 and t2 and t1_id != t2_id:
         s1 = query(TEAM_STATS_SQL, (t1_id,), one=True)
         s2 = query(TEAM_STATS_SQL, (t2_id,), one=True)
@@ -366,7 +440,7 @@ def compare_teams():
         for key, label, hib in TEAM_COMPARE_ROWS:
             rows.append({"label": label, "a": s1[key], "b": s2[key], "digits": 1,
                          "better": better(s1[key], s2[key], hib)})
-        h2h = query(TEAM_GAMES_SQL.format(extra="AND %(opp)s IN (g.home_team_id, g.away_team_id)"),
+        h2h = query(TEAM_GAMES_SQL.format(extra="AND :opp IN (g.home_team_id, g.away_team_id)"),
                     {"tid": t1_id, "opp": t2_id})
     elif t1_id and t1_id == t2_id:
         flash("請選擇兩支不同的球隊。", "error")
@@ -392,12 +466,13 @@ def games():
         except ValueError:
             warning, bad_format = "日期格式不正確，請用日曆選擇日期。", True
         else:
+            picked = picked.isoformat()  # 日期存成 'YYYY-MM-DD' 文字，可以直接比大小
             if bounds["lo"] and not bounds["lo"] <= picked <= bounds["hi"]:
                 warning = f"資料庫只有 {bounds['lo']} 到 {bounds['hi']} 的比賽，請重新選擇。"
-            where.append("g.game_date = %s")
+            where.append("g.game_date = ?")
             params.append(picked)
     if team_id:
-        where.append("%s IN (g.home_team_id, g.away_team_id)")
+        where.append("? IN (g.home_team_id, g.away_team_id)")
         params.append(team_id)
 
     limited = not where
@@ -430,13 +505,13 @@ def game_detail(game_id):
         FROM game g
         JOIN team ht ON ht.team_id = g.home_team_id
         JOIN team at ON at.team_id = g.away_team_id
-        WHERE g.game_id = %s
+        WHERE g.game_id = ?
     """, (game_id,), one=True)
     if not game:
         abort(404)
 
     totals = {r["team_id"]: r for r in query(
-        "SELECT * FROM team_game_stats WHERE game_id = %s", (game_id,))}
+        "SELECT * FROM team_game_stats WHERE game_id = ?", (game_id,))}
     for t in totals.values():
         quarters = [t[f"q{i}_pts"] for i in range(1, 5)]
         t["quarters"] = quarters
@@ -446,7 +521,7 @@ def game_detail(game_id):
         SELECT p.player_id, p.first_name, p.last_name, p.position, s.*
         FROM player_game_stats s
         JOIN player p ON p.player_id = s.player_id
-        WHERE s.game_id = %s AND s.team_id = %s
+        WHERE s.game_id = ? AND s.team_id = ?
         ORDER BY s.minutes DESC
     """
     sides = []
@@ -467,11 +542,9 @@ def game_detail(game_id):
 # ---------------------------------------------------------------------------
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    next_url = request.values.get("next", "")
-    if not next_url.startswith("/") or next_url.startswith("//"):
-        next_url = url_for("index")
+    next_url = safe_next(request.values.get("next", ""))
     if request.method == "POST":
-        if hmac.compare_digest(request.form.get("password", ""), ADMIN_PASSWORD):
+        if hmac.compare_digest(request.form.get("password", "").encode(), ADMIN_PASSWORD.encode()):
             session["role"] = "admin"
             flash("已登入管理員模式。", "success")
             return redirect(next_url)
@@ -513,7 +586,7 @@ def read_player_form():
                 errors.append(f"{label}必須是 {lo} 到 {hi} 之間的整數。")
     if data["birth_date"]:
         try:
-            data["birth_date"] = datetime.strptime(data["birth_date"], "%Y-%m-%d").date()
+            data["birth_date"] = datetime.strptime(data["birth_date"], "%Y-%m-%d").date().isoformat()
         except ValueError:
             errors.append("生日格式不正確。")
     return data, errors
@@ -526,21 +599,19 @@ def create():
     if request.method == "POST":
         data, errors = read_player_form()
         if not errors:
-            row = execute("""
+            new_id = execute("""
                 INSERT INTO player (first_name, last_name, position, height_cm, weight_kg, birth_date, country)
-                VALUES (%(first_name)s, %(last_name)s, %(position)s, %(height_cm)s, %(weight_kg)s,
-                        %(birth_date)s, %(country)s)
-                RETURNING player_id
+                VALUES (:first_name, :last_name, :position, :height_cm, :weight_kg, :birth_date, :country)
             """, data)
             flash(f"已新增球員 {data['first_name']} {data['last_name']}。", "success")
-            return redirect(url_for("player_detail", player_id=row["player_id"]))
+            return redirect(url_for("player_detail", player_id=new_id))
     return render_template("player_form.html", data=data, errors=errors, positions=POSITIONS, mode="create")
 
 
 @app.route("/admin/player/<int:player_id>/edit", methods=["GET", "POST"])
 @admin_required
 def update(player_id):
-    player = query("SELECT * FROM player WHERE player_id = %s", (player_id,), one=True)
+    player = query("SELECT * FROM player WHERE player_id = ?", (player_id,), one=True)
     if not player:
         abort(404)
     data, errors = player, []
@@ -549,10 +620,10 @@ def update(player_id):
         if not errors:
             execute("""
                 UPDATE player
-                SET first_name = %(first_name)s, last_name = %(last_name)s, position = %(position)s,
-                    height_cm = %(height_cm)s, weight_kg = %(weight_kg)s,
-                    birth_date = %(birth_date)s, country = %(country)s
-                WHERE player_id = %(player_id)s
+                SET first_name = :first_name, last_name = :last_name, position = :position,
+                    height_cm = :height_cm, weight_kg = :weight_kg,
+                    birth_date = :birth_date, country = :country
+                WHERE player_id = :player_id
             """, {**data, "player_id": player_id})
             flash("球員資料已更新。", "success")
             return redirect(url_for("player_detail", player_id=player_id))
@@ -564,8 +635,9 @@ def update(player_id):
 @admin_required
 def delete(player_id):
     # player_game_stats 設定了 ON DELETE CASCADE，球員的單場數據會一起刪除
-    row = execute("DELETE FROM player WHERE player_id = %s RETURNING first_name, last_name", (player_id,))
+    row = query("SELECT first_name, last_name FROM player WHERE player_id = ?", (player_id,), one=True)
     if row:
+        execute("DELETE FROM player WHERE player_id = ?", (player_id,))
         flash(f"已刪除球員 {row['first_name']} {row['last_name']} 及其所有比賽數據。", "success")
     return redirect(url_for("index"))
 

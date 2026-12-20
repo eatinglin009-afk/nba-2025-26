@@ -11,6 +11,7 @@
   <div class="wrap header-inner">
     <a class="brand" href="{{ url_for('index') }}">NBA {{ season }}<span>賽季數據庫</span></a>
     {% set ep = request.endpoint %}
+    {% if ep != 'gate' %}
     <nav class="nav">
       <a href="{{ url_for('index') }}" class="{{ 'active' if ep in ('index', 'player_detail') }}">球員排行</a>
       <a href="{{ url_for('compare') }}" class="{{ 'active' if ep == 'compare' }}">球員比較</a>
@@ -30,10 +31,14 @@
         <a href="{{ url_for('login', next=request.path) }}">管理員登入</a>
       {% endif %}
     </div>
+    {% endif %}
   </div>
 </header>
 
 <main class="wrap">
+  {% if on_vercel and is_admin %}
+    <div class="flash info">線上展示版：管理員新增、修改、刪除的資料只會暫時保存，伺服器重新啟動後會恢復成原始資料。</div>
+  {% endif %}
   {% with messages = get_flashed_messages(with_categories=true) %}
     {% for category, message in messages %}
       <div class="flash {{ category }}">{{ message }}</div>

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}請輸入密碼{% endblock %}
+{% block content %}
+<div class="card gate-card">
+  <h1>NBA {{ season }} 賽季數據庫</h1>
+  <p class="muted small">這個網站需要密碼才能瀏覽，密碼寫在專案簡報的第一頁。</p>
+  <form method="post" action="{{ url_for('gate') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <label class="field">密碼
+      <input type="password" name="password" required autofocus autocomplete="current-password">
+    </label>
+    <div class="form-actions"><button class="btn" type="submit">進入網站</button></div>
+  </form>
+</div>
+{% endblock %}

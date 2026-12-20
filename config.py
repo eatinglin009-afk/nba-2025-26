@@ -1,24 +1,33 @@
-"""共用設定：資料庫連線、賽季資訊、作者資訊。
+"""共用設定：資料庫位置、密碼、賽季資訊、作者資訊。
 
-資料庫與管理員密碼可用環境變數覆寫；沒有設定時使用下面的預設值（本機開發用）。
+密碼可以用環境變數覆寫（部署到 Vercel 時，在專案的 Environment Variables 設定）：
+    SITE_PASSWORD       進入網站的密碼
+    NBA_ADMIN_PASSWORD  管理員密碼（新增、修改、刪除球員）
+    NBA_SECRET_KEY      Flask session 加密金鑰（可不設，會由上面兩個密碼推算）
 """
+import hashlib
 import os
-import secrets
 from datetime import date
+from pathlib import Path
 
-DB_CONFIG = {
-    "dbname": os.environ.get("NBA_DB_NAME", "nba"),
-    "user": os.environ.get("NBA_DB_USER", "postgres"),
-    "password": os.environ.get("NBA_DB_PASSWORD", "123456"),
-    "host": os.environ.get("NBA_DB_HOST", "localhost"),
-    "port": os.environ.get("NBA_DB_PORT", "5432"),
-}
+BASE_DIR = Path(__file__).resolve().parent
 
-# 管理員登入密碼（請在正式展示前用環境變數 NBA_ADMIN_PASSWORD 改掉）
+# SQLite 資料庫檔案（由 import_csv.py 產生，已附在專案裡）
+DB_PATH = Path(os.environ.get("NBA_DB_PATH", BASE_DIR / "nba.db"))
+
+# 進入網站要輸入的密碼
+SITE_PASSWORD = os.environ.get("SITE_PASSWORD", "88888888")
+
+# 管理員密碼
 ADMIN_PASSWORD = os.environ.get("NBA_ADMIN_PASSWORD", "admin2025")
 
-# Flask session 加密金鑰；沒設定就每次啟動隨機產生
-SECRET_KEY = os.environ.get("NBA_SECRET_KEY") or secrets.token_hex(32)
+# 登入狀態存在加密的 cookie 裡。線上版會同時開好幾個伺服器，所以金鑰必須固定；
+# 沒有另外設定時，由兩個密碼推算出來（密碼有用環境變數設定時，金鑰也就不會公開）。
+SECRET_KEY = os.environ.get("NBA_SECRET_KEY") or hashlib.sha256(
+    f"nba-2025-26|{SITE_PASSWORD}|{ADMIN_PASSWORD}".encode()).hexdigest()
+
+# Vercel 會自動設定 VERCEL 這個環境變數
+ON_VERCEL = bool(os.environ.get("VERCEL"))
 
 SEASON = "2025-26"
 SEASON_START = date(2025, 10, 21)  # 2025-26 例行賽開幕日

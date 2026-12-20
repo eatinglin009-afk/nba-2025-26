@@ -1,19 +1,23 @@
-"""把 Kaggle CSV 匯入 PostgreSQL（NBA 2025-26 例行賽）。
+"""把 Kaggle CSV 匯入 SQLite 資料庫 nba.db（NBA 2025-26 例行賽）。
+
+專案已經附上做好的 nba.db，只有想用新的 CSV 重新產生資料庫時才需要執行本檔。
 
 用法：
+    pip install -r requirements-import.txt
     python import_csv.py [CSV 所在資料夾]
 
 資料夾內需要 Games.csv、Players.csv、PlayerStatistics.csv、TeamStatistics.csv。
-每次執行都會先跑 schema.sql 重建資料表，所以可以重複執行。
+程式會先在暫存檔裡建好整個資料庫、驗證通過後才取代 nba.db，所以可以重複執行，
+失敗時原本的 nba.db 不會被破壞。
 """
+import os
+import sqlite3
 import sys
 from pathlib import Path
 
 import pandas as pd
-import psycopg2
-from psycopg2.extras import execute_values
 
-from config import DB_CONFIG, SEASON
+from config import DB_PATH, SEASON
 
 # NBA 官方 gameId 的格式：第 1 碼是比賽類型（1=季前賽、2=例行賽、4=季後賽、
 # 5=附加賽、6=NBA 盃冠軍賽），第 2-3 碼是賽季開始年份。
@@ -90,7 +94,7 @@ def clean_birth_date(value):
     if pd.isna(value):
         return None
     d = pd.to_datetime(str(value)[:10], errors="coerce")
-    return None if pd.isna(d) or not 1975 <= d.year <= 2010 else d.date()
+    return None if pd.isna(d) or not 1975 <= d.year <= 2010 else d.date().isoformat()
 
 
 def main(csv_dir):
@@ -129,93 +133,107 @@ def main(csv_dir):
     tstats = pd.read_csv(csv_dir / "TeamStatistics.csv", low_memory=False)
     tstats = tstats[tstats["gameId"].isin(game_ids) & tstats["teamId"].isin(TEAMS)]
 
-    # ---------- 2. 寫入資料庫（全部在同一個交易，失敗就整個回復） ----------
-    conn = psycopg2.connect(**DB_CONFIG)
+    # ---------- 2. 寫入資料庫（先寫到暫存檔，全部成功才取代 nba.db） ----------
+    tmp_path = DB_PATH.with_suffix(".db.tmp")
+    tmp_path.unlink(missing_ok=True)
+    conn = sqlite3.connect(tmp_path)
+    conn.execute("PRAGMA foreign_keys = ON")
     try:
-        with conn, conn.cursor() as cur:
-            print("步驟 3/6：重建資料表（schema.sql）…")
-            cur.execute((Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8"))
+        cur = conn.cursor()
+        print("步驟 3/6：建立資料表（schema.sql）…")
+        cur.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
 
-            print("步驟 4/6：匯入球隊與比賽…")
-            teams = {}
-            for _, r in games.iterrows():
-                for side in ("home", "away"):
-                    tid = int(r[f"{side}teamId"])
-                    teams[tid] = (r[f"{side}teamCity"], r[f"{side}teamName"])
-            rows = [(tid, f"{city} {nick}", nick, TEAMS[tid][0], city, TEAMS[tid][1])
-                    for tid, (city, nick) in sorted(teams.items())]
-            res = execute_values(cur, """
-                INSERT INTO team (source_team_id, team_name, nickname, abbreviation, city, conference)
-                VALUES %s RETURNING source_team_id, team_id""", rows, fetch=True)
-            team_map = dict(res)                                   # NBA teamId -> team_id
-            nick_map = {nick: team_map[tid] for tid, (_, nick) in teams.items()}  # 隊名 -> team_id
+        print("步驟 4/6：匯入球隊與比賽…")
+        teams = {}
+        for _, r in games.iterrows():
+            for side in ("home", "away"):
+                tid = int(r[f"{side}teamId"])
+                teams[tid] = (r[f"{side}teamCity"], r[f"{side}teamName"])
+        cur.executemany("""
+            INSERT INTO team (source_team_id, team_name, nickname, abbreviation, city, conference)
+            VALUES (?, ?, ?, ?, ?, ?)""",
+            [(tid, f"{city} {nick}", nick, TEAMS[tid][0], city, TEAMS[tid][1])
+             for tid, (city, nick) in sorted(teams.items())])
+        team_map = dict(cur.execute("SELECT source_team_id, team_id FROM team"))  # NBA teamId -> team_id
+        nick_map = {nick: team_map[tid] for tid, (_, nick) in teams.items()}     # 隊名 -> team_id
 
-            rows = [(int(r.gameId), SEASON, str(r.gameDateTimeEst)[:10],
-                     team_map[int(r.hometeamId)], team_map[int(r.awayteamId)],
-                     int(r.homeScore), int(r.awayScore), game_label(r.gameLabel, r.gameSubLabel))
-                    for r in games.itertuples()]
-            res = execute_values(cur, """
-                INSERT INTO game (source_game_id, season, game_date, home_team_id, away_team_id,
-                                  final_score_home, final_score_away, game_label)
-                VALUES %s RETURNING source_game_id, game_id""", rows, fetch=True)
-            game_map = dict(res)
-            print(f"   -> {len(team_map)} 支球隊、{len(game_map)} 場比賽")
+        cur.executemany("""
+            INSERT INTO game (source_game_id, season, game_date, home_team_id, away_team_id,
+                              final_score_home, final_score_away, game_label)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            [(int(r.gameId), SEASON, str(r.gameDateTimeEst)[:10],
+              team_map[int(r.hometeamId)], team_map[int(r.awayteamId)],
+              int(r.homeScore), int(r.awayScore), game_label(r.gameLabel, r.gameSubLabel))
+             for r in games.sort_values(["gameDateTimeEst", "gameId"]).itertuples()])
+        game_map = dict(cur.execute("SELECT source_game_id, game_id FROM game"))
+        print(f"   -> {len(team_map)} 支球隊、{len(game_map)} 場比賽")
 
-            print("步驟 5/6：匯入球員…")
-            rows = [(int(r["personId"]), r["firstName"], none_if_nan(r["lastName"]) or "",
-                     position_of(r), clean_height_cm(r["height"]), clean_weight_kg(r["bodyWeight"]),
-                     clean_birth_date(r["birthdate"]), none_if_nan(r["country"]))
-                    for _, r in players.iterrows()]
-            res = execute_values(cur, """
-                INSERT INTO player (source_person_id, first_name, last_name, position,
-                                    height_cm, weight_kg, birth_date, country)
-                VALUES %s RETURNING source_person_id, player_id""", rows, fetch=True)
-            player_map = dict(res)
-            print(f"   -> {len(player_map)} 位球員")
+        print("步驟 5/6：匯入球員…")
+        cur.executemany("""
+            INSERT INTO player (source_person_id, first_name, last_name, position,
+                                height_cm, weight_kg, birth_date, country)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            [(int(r["personId"]), r["firstName"], none_if_nan(r["lastName"]) or "",
+              position_of(r), clean_height_cm(r["height"]), clean_weight_kg(r["bodyWeight"]),
+              clean_birth_date(r["birthdate"]), none_if_nan(r["country"]))
+             for _, r in players.sort_values("personId").iterrows()])
+        player_map = dict(cur.execute(
+            "SELECT source_person_id, player_id FROM player WHERE source_person_id IS NOT NULL"))
+        print(f"   -> {len(player_map)} 位球員")
 
-            print("步驟 6/6：匯入球員與球隊單場數據…")
-            stat_names = list(STAT_COLS.values())
-            pstats = pstats.fillna({c: 0 for c in STAT_COLS})
-            rows = [(player_map[int(r["personId"])], game_map[int(r["gameId"])],
-                     nick_map[r["playerteamName"]], round(float(r["numMinutes"]), 2),
-                     *[int(r[c]) for c in STAT_COLS], none_if_nan(r["plusMinusPoints"]))
-                    for _, r in pstats.iterrows()]
-            execute_values(cur, f"""
-                INSERT INTO player_game_stats (player_id, game_id, team_id, minutes,
-                                               {", ".join(stat_names)}, plus_minus)
-                VALUES %s""", rows, page_size=2000)
+        print("步驟 6/6：匯入球員與球隊單場數據…")
+        stat_names = list(STAT_COLS.values())
+        marks = ", ".join("?" * len(stat_names))
+        pstats = pstats.fillna({c: 0 for c in STAT_COLS})
+        cur.executemany(f"""
+            INSERT INTO player_game_stats (player_id, game_id, team_id, minutes,
+                                           {", ".join(stat_names)}, plus_minus)
+            VALUES (?, ?, ?, ?, {marks}, ?)""",
+            [(player_map[int(r["personId"])], game_map[int(r["gameId"])],
+              nick_map[r["playerteamName"]], round(float(r["numMinutes"]), 2),
+              *[int(r[c]) for c in STAT_COLS],
+              None if pd.isna(r["plusMinusPoints"]) else int(r["plusMinusPoints"]))
+             for _, r in pstats.iterrows()])
 
-            team_cols = ["teamScore" if c == "points" else c for c in STAT_COLS]  # 球隊得分欄位名稱不同
-            rows = [(game_map[int(r["gameId"])], team_map[int(r["teamId"])],
-                     *[int(r[c]) for c in team_cols],
-                     *[None if pd.isna(r[f"q{i}Points"]) else int(r[f"q{i}Points"]) for i in range(1, 5)])
-                    for _, r in tstats.iterrows()]
-            execute_values(cur, f"""
-                INSERT INTO team_game_stats (game_id, team_id, {", ".join(stat_names)},
-                                             q1_pts, q2_pts, q3_pts, q4_pts)
-                VALUES %s""", rows)
-            print(f"   -> 球員數據 {len(pstats)} 筆、球隊數據 {len(tstats)} 筆")
+        team_cols = ["teamScore" if c == "points" else c for c in STAT_COLS]  # 球隊得分欄位名稱不同
+        cur.executemany(f"""
+            INSERT INTO team_game_stats (game_id, team_id, {", ".join(stat_names)},
+                                         q1_pts, q2_pts, q3_pts, q4_pts)
+            VALUES (?, ?, {marks}, ?, ?, ?, ?)""",
+            [(game_map[int(r["gameId"])], team_map[int(r["teamId"])],
+              *[int(r[c]) for c in team_cols],
+              *[None if pd.isna(r[f"q{i}Points"]) else int(r[f"q{i}Points"]) for i in range(1, 5)])
+             for _, r in tstats.iterrows()])
+        print(f"   -> 球員數據 {len(pstats)} 筆、球隊數據 {len(tstats)} 筆")
 
-            # ---------- 3. 資料驗證 ----------
-            cur.execute("""
-                SELECT COUNT(*) FROM team_game_stats t
-                JOIN (SELECT game_id, team_id, SUM(pts) AS pts
-                      FROM player_game_stats GROUP BY game_id, team_id) p USING (game_id, team_id)
-                WHERE p.pts <> t.pts""")
-            bad_sum = cur.fetchone()[0]
-            cur.execute("""
-                SELECT COUNT(*) FROM game g
-                JOIN team_game_stats h ON h.game_id = g.game_id AND h.team_id = g.home_team_id
-                JOIN team_game_stats a ON a.game_id = g.game_id AND a.team_id = g.away_team_id
-                WHERE h.pts <> g.final_score_home OR a.pts <> g.final_score_away""")
-            bad_score = cur.fetchone()[0]
-            print(f"驗證：球員得分加總 ≠ 球隊得分的場次 {bad_sum} 筆；比分不一致 {bad_score} 筆")
+        # ---------- 3. 資料驗證 ----------
+        bad_sum = cur.execute("""
+            SELECT COUNT(*) FROM team_game_stats t
+            JOIN (SELECT game_id, team_id, SUM(pts) AS pts
+                  FROM player_game_stats GROUP BY game_id, team_id) p USING (game_id, team_id)
+            WHERE p.pts <> t.pts""").fetchone()[0]
+        bad_score = cur.execute("""
+            SELECT COUNT(*) FROM game g
+            JOIN team_game_stats h ON h.game_id = g.game_id AND h.team_id = g.home_team_id
+            JOIN team_game_stats a ON a.game_id = g.game_id AND a.team_id = g.away_team_id
+            WHERE h.pts <> g.final_score_home OR a.pts <> g.final_score_away""").fetchone()[0]
+        bad_fk = len(cur.execute("PRAGMA foreign_key_check").fetchall())
+        print(f"驗證：球員得分加總 ≠ 球隊得分的場次 {bad_sum} 筆；比分不一致 {bad_score} 筆；"
+              f"外鍵錯誤 {bad_fk} 筆")
+        if bad_fk:
+            raise RuntimeError("外鍵檢查沒有通過")
+
+        conn.commit()
+        cur.execute("VACUUM")  # 壓縮檔案，讓 nba.db 小一點
     except Exception:
-        print("匯入失敗，資料庫已回復到匯入前的狀態。")
-        raise
-    finally:
         conn.close()
-    print(f"完成！資料庫現在包含 NBA {SEASON} 例行賽的球隊、比賽與球員數據。")
+        tmp_path.unlink(missing_ok=True)
+        print("匯入失敗，原本的 nba.db 沒有被更動。")
+        raise
+    conn.close()
+    os.replace(tmp_path, DB_PATH)
+    size_mb = DB_PATH.stat().st_size / 1024 / 1024
+    print(f"完成！已寫入 {DB_PATH.name}（{size_mb:.1f} MB），包含 NBA {SEASON} 例行賽的球隊、比賽與球員數據。")
 
 
 if __name__ == "__main__":
